@@ -35,7 +35,14 @@ export const SUPPORTED_FILE_TYPE = [
 	'audio/mpeg',
 	'audio/wav',
 	'audio/ogg',
-	'audio/x-m4a'
+	'audio/x-m4a',
+	'audio/webm',
+	'audio/flac',
+	'audio/mp4',
+	'video/mp4',
+	'video/webm',
+	'video/quicktime',
+	'video/x-matroska'
 ];
 
 export const SUPPORTED_FILE_EXTENSIONS = [
@@ -100,6 +107,8 @@ export const SUPPORTED_FILE_EXTENSIONS = [
 export const DEFAULT_CAPABILITIES = {
 	file_context: true,
 	vision: true,
+	audio_input: true,
+	video_input: true,
 	file_upload: true,
 	web_search: true,
 	image_generation: true,

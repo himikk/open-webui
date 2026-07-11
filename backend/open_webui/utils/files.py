@@ -206,7 +206,10 @@ async def get_image_base64_from_file_id(id: str, user=None) -> Optional[str]:
                 if not content_type and ENABLE_IMAGE_CONTENT_TYPE_EXTENSION_FALLBACK:
                     content_type = _IMAGE_MIME_FALLBACK.get(file_path.suffix.lower())
                 if not content_type:
-                    return None
+                    # Last-resort fallback for multimodal (audio/video) files with
+                    # extensions not in mimetypes — preserve original bytes so
+                    # upstream providers can still attempt ingestion.
+                    content_type = 'application/octet-stream'
                 return f'data:{content_type};base64,{encoded_string}'
         else:
             return None

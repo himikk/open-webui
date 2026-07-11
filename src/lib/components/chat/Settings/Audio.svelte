@@ -36,6 +36,11 @@
 	// Audio speed control
 	let playbackRate = 1;
 
+	// Multimodal upload limits — client-side warning threshold for audio/video
+	// files passed to omnimodal models (e.g. Qwen3-Omni). 0 disables the warning.
+	// Default 600s matches vLLM's VLLM_MAX_AUDIO_DECODE_DURATION_S default.
+	let inputMaxDuration = 600;
+
 	const getVoices = async () => {
 		if (TTSEngine === 'browser-kokoro') {
 			if (!TTSModel) {
@@ -90,6 +95,8 @@
 
 		STTEngine = $settings?.audio?.stt?.engine ?? '';
 		STTLanguage = $settings?.audio?.stt?.language ?? '';
+
+		inputMaxDuration = $settings?.audio?.inputMaxDuration ?? 600;
 
 		TTSEngine = $settings?.audio?.tts?.engine ?? '';
 		TTSEngineConfig = $settings?.audio?.tts?.engineConfig ?? {};
@@ -169,7 +176,8 @@
 					voice: voice !== '' ? voice : undefined,
 					defaultVoice: $config?.audio?.tts?.voice ?? '',
 					nonLocalVoices: $config.audio.tts.engine === '' ? nonLocalVoices : undefined
-				}
+				},
+				inputMaxDuration: inputMaxDuration !== 600 ? inputMaxDuration : undefined
 			}
 		});
 		dispatch('save');
@@ -237,6 +245,34 @@
 						<span class="ml-2 self-center">{$i18n.t('Off')}</span>
 					{/if}
 				</button>
+			</div>
+		</div>
+
+		<div>
+			<div class=" mb-1 text-sm font-medium">{$i18n.t('Multimodal Upload Limits')}</div>
+
+			<div class=" py-0.5 flex w-full justify-between">
+				<div class=" self-center text-xs font-medium">
+					{$i18n.t('Max audio/video duration (seconds)')}
+				</div>
+
+				<div class="flex items-center relative text-xs px-3">
+					<Tooltip
+						content={$i18n.t(
+							'Warn (but allow) when uploading audio or video files whose duration exceeds this limit. Default 600 matches vLLM VLLM_MAX_AUDIO_DECODE_DURATION_S. Set to 0 to disable.'
+						)}
+						placement="top"
+					>
+						<input
+							type="number"
+							min="0"
+							step="1"
+							bind:value={inputMaxDuration}
+							aria-label={$i18n.t('Max audio/video duration (seconds)')}
+							class=" w-24 text-sm text-right bg-transparent dark:text-gray-300 outline-hidden"
+						/>
+					</Tooltip>
+				</div>
 			</div>
 		</div>
 

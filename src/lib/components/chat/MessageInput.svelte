@@ -474,6 +474,8 @@
 
 	type ModelCapability =
 		| 'vision'
+		| 'audio_input'
+		| 'video_input'
 		| 'file_upload'
 		| 'web_search'
 		| 'image_generation'
@@ -494,6 +496,20 @@
 
 	let visionCapableModels = [];
 	$: visionCapableModels = getCapableModelIds(selectedModelIds, 'vision', modelCapabilitiesById);
+
+	let audioInputCapableModels = [];
+	$: audioInputCapableModels = getCapableModelIds(
+		selectedModelIds,
+		'audio_input',
+		modelCapabilitiesById
+	);
+
+	let videoInputCapableModels = [];
+	$: videoInputCapableModels = getCapableModelIds(
+		selectedModelIds,
+		'video_input',
+		modelCapabilitiesById
+	);
 
 	let fileUploadCapableModels = [];
 	$: fileUploadCapableModels = getCapableModelIds(
@@ -727,6 +743,76 @@
 	const inputFilesHandler = async (inputFiles) => {
 		console.log('Input files handler called with:', inputFiles);
 
+		// Client-side duration guard for multimodal uploads. Browser can't know the
+		// upstream's actual limit (vLLM defaults to 600s via
+		// VLLM_MAX_AUDIO_DECODE_DURATION_S, video is VRAM-driven), so we only warn —
+		// never hard-fail. Returns null if the codec can't be decoded locally.
+		const getAudioDurationSeconds = (blob) =>
+			new Promise((resolve) => {
+				try {
+					const ctx = new (window.AudioContext || window.webkitAudioContext)();
+					blob
+						.arrayBuffer()
+						.then((buf) => ctx.decodeAudioData(buf))
+						.then((decoded) => {
+							resolve(decoded.duration);
+							ctx.close().catch(() => {});
+						})
+						.catch(() => {
+							resolve(null);
+							ctx.close().catch(() => {});
+						});
+				} catch {
+					resolve(null);
+				}
+			});
+
+		const getVideoDurationSeconds = (blob) =>
+			new Promise((resolve) => {
+				const url = URL.createObjectURL(blob);
+				const v = document.createElement('video');
+				v.preload = 'metadata';
+				const cleanup = () => {
+					URL.revokeObjectURL(url);
+					v.removeAttribute('src');
+				};
+				v.onloadedmetadata = () => {
+					const d = Number.isFinite(v.duration) ? v.duration : null;
+					cleanup();
+					resolve(d);
+				};
+				v.onerror = () => {
+					cleanup();
+					resolve(null);
+				};
+				v.src = url;
+			});
+
+		const warnOverDurationLimit = (file: File, durationSeconds: number | null) => {
+			const threshold = $settings?.audio?.inputMaxDuration ?? 600;
+			if (!threshold || threshold <= 0) return;
+			if (durationSeconds == null) return;
+			if (durationSeconds <= threshold) return;
+			const mins = Math.floor(durationSeconds / 60);
+			const secs = Math.round(durationSeconds % 60);
+			const limitMins = Math.floor(threshold / 60);
+			const limitSecs = Math.round(threshold % 60);
+			toast.warning(
+				$i18n.t(
+					'{{name}} is {{duration}} long — over the {{limit}} upload limit. Increase the upstream limit (e.g. VLLM_MAX_AUDIO_DECODE_DURATION_S on vLLM) or shorten the clip.',
+					{
+						name: file.name,
+						duration: `${mins}m ${secs}s`,
+						limit: `${limitMins}m ${limitSecs}s`
+					}
+				),
+				{
+					duration: 8000
+				}
+			);
+		};
+
+
 		if (
 			($config?.file?.max_count ?? null) !== null &&
 			files.length + inputFiles.length > $config?.file?.max_count
@@ -830,6 +916,64 @@
 				};
 
 				reader.readAsDataURL(file['type'] === 'image/heic' ? await convertHeicToJpeg(file) : file);
+			} else if (
+				file['type'].startsWith('audio/') &&
+				audioInputCapableModels.length === selectedModelIds.length
+			) {
+				// Inline audio as base64 data URL — same path as images, but for Qwen3-Omni
+				// and other vLLM-served omnimodal models that accept `audio_url` content parts.
+				const audioReader = new FileReader();
+				audioReader.onload = async (event) => {
+					const audioUrl = event.target.result;
+					if ($temporaryChatEnabled) {
+						files = [
+							...files,
+							{
+								type: 'audio',
+								url: audioUrl,
+								name: file.name,
+								content_type: file.type,
+								size: file.size
+							}
+						];
+					} else {
+						const blob = await (await fetch(audioUrl)).blob();
+						const audioFile = new File([blob], file.name, { type: file.type });
+						uploadFileHandler(audioFile, false);
+					}
+					getAudioDurationSeconds(file).then((d) => warnOverDurationLimit(file, d));
+				};
+				audioReader.readAsDataURL(file);
+			} else if (file['type'].startsWith('audio/')) {
+				toast.error($i18n.t('Selected model(s) do not support audio inputs'));
+			} else if (
+				file['type'].startsWith('video/') &&
+				videoInputCapableModels.length === selectedModelIds.length
+			) {
+				const videoReader = new FileReader();
+				videoReader.onload = async (event) => {
+					const videoUrl = event.target.result;
+					if ($temporaryChatEnabled) {
+						files = [
+							...files,
+							{
+								type: 'video',
+								url: videoUrl,
+								name: file.name,
+								content_type: file.type,
+								size: file.size
+							}
+						];
+					} else {
+						const blob = await (await fetch(videoUrl)).blob();
+						const videoFile = new File([blob], file.name, { type: file.type });
+						uploadFileHandler(videoFile, false);
+					}
+					getVideoDurationSeconds(file).then((d) => warnOverDurationLimit(file, d));
+				};
+				videoReader.readAsDataURL(file);
+			} else if (file['type'].startsWith('video/')) {
+				toast.error($i18n.t('Selected model(s) do not support video inputs'));
 			} else {
 				uploadFileHandler(file);
 			}

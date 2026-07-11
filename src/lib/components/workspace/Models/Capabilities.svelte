@@ -11,6 +11,14 @@
 			label: $i18n.t('Vision'),
 			description: $i18n.t('Model accepts image inputs')
 		},
+		audio_input: {
+			label: $i18n.t('Audio Input'),
+			description: $i18n.t('Model accepts audio inputs')
+		},
+		video_input: {
+			label: $i18n.t('Video Input'),
+			description: $i18n.t('Model accepts video inputs')
+		},
 		file_upload: {
 			label: $i18n.t('File Upload'),
 			description: $i18n.t('Model accepts file inputs')
@@ -62,6 +70,8 @@
 	export let capabilities: {
 		file_context?: boolean;
 		vision?: boolean;
+		audio_input?: boolean;
+		video_input?: boolean;
 		file_upload?: boolean;
 		web_search?: boolean;
 		image_generation?: boolean;

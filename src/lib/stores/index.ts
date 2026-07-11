@@ -261,6 +261,7 @@ type AudioSettings = {
 	speaker?: string;
 	model?: string;
 	nonLocalVoices?: boolean;
+	inputMaxDuration?: number;
 };
 
 type TitleSettings = {

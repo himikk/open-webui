@@ -2077,11 +2077,18 @@
 		const _files = structuredClone(inputFiles);
 
 		chatFiles.push(
-			..._files.filter(
-				(item) =>
+			..._files.filter((item) => {
+				const ctype = (item?.content_type ?? '').toLowerCase();
+				const isMedia =
+					ctype.startsWith('image/') ||
+					ctype.startsWith('audio/') ||
+					ctype.startsWith('video/');
+				if (isMedia) return false;
+				return (
 					['doc', 'text', 'note', 'chat', 'folder', 'collection'].includes(item.type) ||
 					(item.type === 'file' && !(item?.content_type ?? '').startsWith('image/'))
-			)
+				);
+			})
 		);
 		chatFiles = chatFiles.filter(
 			// Remove duplicates
@@ -2307,23 +2314,46 @@
 		// Re-clone history so sendMessageSocket gets the response messages we just added
 		_history = structuredClone(history);
 
-		// Vision capability check
+		// Vision / audio / video capability check
 		for (const mid of selectedModelIds) {
 			const model = $models.filter((m) => m.id === mid).at(0);
 			if (model) {
-				const hasImages = createMessagesList(_history, parentId).some((message) =>
+				const caps = model.info?.meta?.capabilities ?? {};
+				const messageList = createMessagesList(_history, parentId);
+
+				const hasImages = messageList.some((message) =>
 					message.files?.some(
 						(file) => file.type === 'image' || (file?.content_type ?? '').startsWith('image/')
 					)
 				);
+				const hasAudio = messageList.some((message) =>
+					message.files?.some(
+						(file) => file.type === 'audio' || (file?.content_type ?? '').startsWith('audio/')
+					)
+				);
+				const hasVideo = messageList.some((message) =>
+					message.files?.some(
+						(file) => file.type === 'video' || (file?.content_type ?? '').startsWith('video/')
+					)
+				);
 
-				if (
-					hasImages &&
-					!(model.info?.meta?.capabilities?.vision ?? true) &&
-					!imageGenerationEnabled
-				) {
+				if (hasImages && !(caps.vision ?? true) && !imageGenerationEnabled) {
 					toast.error(
 						$i18n.t('Model {{modelName}} is not vision capable', {
+							modelName: model.name ?? model.id
+						})
+					);
+				}
+				if (hasAudio && !(caps.audio_input ?? true)) {
+					toast.error(
+						$i18n.t('Model {{modelName}} does not support audio inputs', {
+							modelName: model.name ?? model.id
+						})
+					);
+				}
+				if (hasVideo && !(caps.video_input ?? true)) {
+					toast.error(
+						$i18n.t('Model {{modelName}} does not support video inputs', {
 							modelName: model.name ?? model.id
 						})
 					);
@@ -2429,9 +2459,21 @@
 		let files = structuredClone(chatFiles);
 		files.push(
 			...(userMessage?.files ?? []).filter(
-				(item) =>
-					['doc', 'text', 'note', 'chat', 'collection', 'folder'].includes(item.type) ||
-					(item.type === 'file' && !(item?.content_type ?? '').startsWith('image/'))
+				(item) => {
+					// Keep RAG-style references (docs, notes, etc.) and uploaded files that
+					// aren't multimodal media. Audio / video / images stay attached to the
+					// message so the backend can inject them as multimodal content parts.
+					const ctype = (item?.content_type ?? '').toLowerCase();
+					const isMedia =
+						ctype.startsWith('image/') ||
+						ctype.startsWith('audio/') ||
+						ctype.startsWith('video/');
+					if (isMedia) return false;
+					return (
+						['doc', 'text', 'note', 'chat', 'collection', 'folder'].includes(item.type) ||
+						(item.type === 'file' && !(item?.content_type ?? '').startsWith('image/'))
+					);
+				}
 			)
 		);
 		// Remove duplicates
@@ -2481,15 +2523,45 @@
 
 			messages = messages
 				.map((message) => {
-					const imageFiles = (message?.files ?? []).filter(
-						(file) => file.type === 'image' || (file?.content_type ?? '').startsWith('image/')
-					);
-
 					if (message.output && message.role === 'assistant') {
 						return { role: message.role, output: message.output };
 					}
 
-					if (message.role === 'user' && imageFiles.length > 0) {
+					const attachedFiles = (message?.files ?? []).filter((file) => {
+						const ftype = (file.type || '').toLowerCase();
+						const ctype = (file?.content_type || '').toLowerCase();
+						return (
+							ftype === 'image' ||
+							ftype === 'audio' ||
+							ftype === 'video' ||
+							ctype.startsWith('image/') ||
+							ctype.startsWith('audio/') ||
+							ctype.startsWith('video/')
+						);
+					});
+
+					if (message.role === 'user' && attachedFiles.length > 0) {
+						const mediaParts = attachedFiles.map((file) => {
+							const ctype = (file?.content_type || '').toLowerCase();
+							const ftype = (file.type || '').toLowerCase();
+							if (ftype === 'audio' || ctype.startsWith('audio/')) {
+								return {
+									type: 'audio_url',
+									audio_url: { url: file.url }
+								};
+							}
+							if (ftype === 'video' || ctype.startsWith('video/')) {
+								return {
+									type: 'video_url',
+									video_url: { url: file.url }
+								};
+							}
+							return {
+								type: 'image_url',
+								image_url: { url: file.url }
+							};
+						});
+
 						return {
 							role: message.role,
 							content: [
@@ -2497,12 +2569,7 @@
 									type: 'text',
 									text: message?.merged?.content ?? message.content
 								},
-								...imageFiles.map((file) => ({
-									type: 'image_url',
-									image_url: {
-										url: file.url
-									}
-								}))
+								...mediaParts
 							]
 						};
 					}

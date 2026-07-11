@@ -214,6 +214,24 @@
 							<div class={($settings?.chatBubble ?? true) ? 'self-end' : ''}>
 								{#if file.type === 'image' || (file?.content_type ?? '').startsWith('image/')}
 									<Image src={fileUrl} imageClassName=" max-h-96 rounded-lg" />
+								{:else if file.type === 'audio' || (file?.content_type ?? '').startsWith('audio/')}
+									<audio
+										src={fileUrl}
+										controls
+										class="max-w-full rounded-lg"
+										preload="metadata"
+									>
+										<a href={fileUrl}>{file.name ?? $i18n.t('Audio')}</a>
+									</audio>
+								{:else if file.type === 'video' || (file?.content_type ?? '').startsWith('video/')}
+									<video
+										src={fileUrl}
+										controls
+										class="max-h-96 max-w-full rounded-lg"
+										preload="metadata"
+									>
+										<a href={fileUrl}>{file.name ?? $i18n.t('Video')}</a>
+									</video>
 								{:else}
 									<FileItem
 										item={file}

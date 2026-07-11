@@ -1922,6 +1922,14 @@ def apply_params_to_form_data(form_data, model):
 
 
 async def convert_url_images_to_base64(form_data, user=None):
+    """
+    Resolve image_url / audio_url / video_url content parts to base64 data URIs.
+
+    For multimodal providers (e.g. Qwen3-Omni via vLLM) we have to inline
+    uploaded files as data:<mime>;base64,... before the request reaches the
+    upstream API; HTTP URLs and stored file_ids are not directly consumable
+    there. Anything already a `data:` URI is left untouched.
+    """
     messages = form_data.get('messages', [])
 
     for message in messages:
@@ -1932,28 +1940,40 @@ async def convert_url_images_to_base64(form_data, user=None):
         new_content = []
 
         for item in content:
-            if not isinstance(item, dict) or item.get('type') != 'image_url':
+            if not isinstance(item, dict):
                 new_content.append(item)
                 continue
 
-            image_url = item.get('image_url', {}).get('url', '')
-            if image_url.startswith('data:image/'):
+            part_type = item.get('type')
+            url_field = {
+                'image_url': 'image_url',
+                'audio_url': 'audio_url',
+                'video_url': 'video_url',
+            }.get(part_type)
+
+            if not url_field:
+                new_content.append(item)
+                continue
+
+            media_url = item.get(url_field, {}).get('url', '')
+            data_prefix = f'data:{part_type.split("_")[0]}/'
+            if media_url.startswith(data_prefix):
                 new_content.append(item)
                 continue
 
             try:
-                base64_data = await get_image_base64_from_url(image_url, user=user)
+                base64_data = await get_image_base64_from_url(media_url, user=user)
                 if base64_data:
                     new_content.append(
                         {
-                            'type': 'image_url',
-                            'image_url': {'url': base64_data},
+                            'type': part_type,
+                            url_field: {'url': base64_data},
                         }
                     )
                 else:
                     new_content.append(item)
             except Exception as e:
-                log.debug(f'Error converting image URL to base64: {e}')
+                log.debug(f'Error converting {part_type} URL to base64: {e}')
                 new_content.append(item)
 
         message['content'] = new_content
@@ -2229,27 +2249,39 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             system_message = get_system_message(form_data.get('messages', []))
             form_data['messages'] = [system_message, *db_messages] if system_message else db_messages
 
-            # Inject image files into content as image_url parts (mirrors frontend logic)
+            # Inject multimodal files into content as OpenAI-style parts (mirrors frontend logic).
+            # Supports image, audio, and video — Qwen3-Omni and other vLLM-served omnimodal
+            # models accept audio_url / video_url content parts in chat completions.
             for message in form_data['messages']:
-                image_files = [
-                    f
-                    for f in message.get('files', [])
-                    if f.get('type') == 'image' or (f.get('content_type') or '').startswith('image/')
-                ]
-                if message.get('role') == 'user' and image_files:
-                    text_content = message.get('content', '')
-                    if isinstance(text_content, str):
-                        message['content'] = [
-                            {'type': 'text', 'text': text_content},
-                            *[
-                                {
-                                    'type': 'image_url',
-                                    'image_url': {'url': f['url']},
-                                }
-                                for f in image_files
-                                if f.get('url')
-                            ],
-                        ]
+                attached_files = message.get('files', []) or []
+                if message.get('role') == 'user' and attached_files:
+                    media_parts = []
+                    for f in attached_files:
+                        url = f.get('url')
+                        if not url:
+                            continue
+                        ftype = f.get('type') or ''
+                        ctype = (f.get('content_type') or '').lower()
+                        if ftype == 'image' or ctype.startswith('image/'):
+                            media_parts.append(
+                                {'type': 'image_url', 'image_url': {'url': url}}
+                            )
+                        elif ftype == 'audio' or ctype.startswith('audio/'):
+                            media_parts.append(
+                                {'type': 'audio_url', 'audio_url': {'url': url}}
+                            )
+                        elif ftype == 'video' or ctype.startswith('video/'):
+                            media_parts.append(
+                                {'type': 'video_url', 'video_url': {'url': url}}
+                            )
+
+                    if media_parts:
+                        text_content = message.get('content', '')
+                        if isinstance(text_content, str):
+                            message['content'] = [
+                                {'type': 'text', 'text': text_content},
+                                *media_parts,
+                            ]
                 # Strip files field — it's been incorporated into content
                 message.pop('files', None)
 
